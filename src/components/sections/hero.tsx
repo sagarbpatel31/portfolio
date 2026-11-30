@@ -21,7 +21,10 @@ export function Hero() {
       />
       <Container className="grid items-center gap-8 py-12 sm:py-16 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-14 lg:py-20">
         <div>
-          <p className="mb-4 font-mono text-sm font-medium text-accent">{profile.name}</p>
+          <p className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-sm font-medium">
+            <span className="text-accent">{profile.name}</span>
+            <span className="text-muted-foreground">{profile.location}</span>
+          </p>
           <h1 className="max-w-3xl text-[clamp(2.125rem,6vw,4.25rem)] font-bold leading-[1.06] tracking-[-0.045em] text-foreground">
             Embedded Systems &amp;{" "}
             <span className="text-gradient-cyan">Firmware Validation</span>

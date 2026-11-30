@@ -50,6 +50,7 @@ const COMMANDS: Record<string, () => OutputLine[]> = {
   help: () => [
     { text: "Available commands:", type: "accent" },
     { text: "  about       — Who I am", type: "output" },
+    { text: "  location    — Where Sagar is based", type: "output" },
     { text: "  skills      — Technical capabilities", type: "output" },
     { text: "  experience  — Deployment history", type: "output" },
     { text: "  projects    — Active processes", type: "output" },
@@ -87,6 +88,7 @@ const COMMANDS: Record<string, () => OutputLine[]> = {
     { text: `  Location:  ${profile.location}`, type: "output" },
     { text: "  Status:    Open to roles", type: "accent" },
   ],
+  location: () => [{ text: profile.location, type: "output" }],
   whoami: () => [
     { text: "visitor", type: "accent" },
     { text: "", type: "output" },
@@ -244,7 +246,7 @@ const COMMANDS: Record<string, () => OutputLine[]> = {
 };
 
 const COMPLETIONS = [
-  "about", "skills", "experience", "projects", "wins", "awards", "contact", "socials",
+  "about", "location", "skills", "experience", "projects", "wins", "awards", "contact", "socials",
   "status", "resume", "theme", "neofetch", "whoami", "ls", "uname",
   "pwd", "date", "ping", "clear", "help",
 ];
@@ -252,6 +254,7 @@ const COMPLETIONS = [
 export function Terminal() {
   const [history, setHistory] = useState<OutputLine[]>([
     { text: "Welcome to SAGAR_OS. Type 'help' for available commands.", type: "accent" },
+    { text: `${profile.name} is based in ${profile.location}.`, type: "muted" },
     { text: "", type: "output" },
   ]);
   const [input, setInput] = useState("");

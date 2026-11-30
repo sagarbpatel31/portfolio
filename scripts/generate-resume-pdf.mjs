@@ -80,7 +80,7 @@ const pages = [
   makePage([
     { type: "heading", text: resumeData.name, size: 24, gap: 25 },
     { type: "subheading", text: resumeData.title, size: 12, gap: 18 },
-    { type: "text", text: `${resumeData.location} | ${resumeData.email}`, style: { size: 9.5, gap: 14 } },
+    { type: "text", text: `${resumeData.homeAddress.addressLocality}, ${resumeData.homeAddress.addressRegion} | ${resumeData.email}`, style: { size: 9.5, gap: 14 } },
     { type: "text", text: "sagar-os.vercel.app | github.com/sagarbpatel31 | linkedin.com/in/sagarp31", style: { size: 9.5, gap: 14 } },
     { type: "spacer", size: 9 },
     { type: "text", text: resumeData.shortBio, style: { size: 10, gap: 14 } },

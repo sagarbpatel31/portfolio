@@ -1,7 +1,11 @@
 {
   "name": "Sagar Patel",
   "title": "Software Validation Engineer | Systems & AI Engineer",
-  "location": "Riverside, CA, USA",
+  "homeAddress": {
+    "addressLocality": "Portland",
+    "addressRegion": "Oregon",
+    "addressCountry": "US"
+  },
   "email": "sagar@myjobemails.com",
   "status": "Open to Physical AI, Forward Deployed, Embedded Software, and Gen AI roles",
   "shortBio": "Software Validation Engineer at Microsoft with 5+ years building and validating production systems across AI platform firmware, embedded Linux, high-performance networking, edge AI, and robotics.",

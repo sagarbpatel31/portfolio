@@ -10,7 +10,7 @@ import "./globals.css";
 
 const portfolioTitle = `${profile.name} | Embedded Systems & Firmware Validation`;
 const portfolioDescription =
-  "Sagar Patel validates AI platform firmware and builds embedded Linux, edge AI, and robotics systems. Explore case studies, technical writing, and his resume.";
+  `Sagar Patel is based in ${profile.location}. Explore his work in firmware validation, embedded Linux, edge AI, and robotics.`;
 
 const inter = Inter({
   variable: "--font-inter",
@@ -107,7 +107,7 @@ const personJsonLd = {
   email: profile.email,
   address: {
     "@type": "PostalAddress",
-    addressLocality: profile.location,
+    ...profile.homeAddress,
   },
   knowsAbout: profile.focusAreas,
   sameAs: socials

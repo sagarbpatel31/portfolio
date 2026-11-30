@@ -12,6 +12,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Container } from "@/components/ui/container";
+import { profile } from "@/content/profile";
 import resumeData from "@/content/resume-data.json";
 import { getRecruiterBookingLink } from "@/lib/contact";
 import { SITE_URL } from "@/lib/site";
@@ -74,7 +75,7 @@ export default function ResumePage() {
               <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <MapPin size={13} className="text-accent" aria-hidden="true" />
-                  {resumeData.location}
+                  {profile.location}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Sparkles size={13} className="text-accent-green" aria-hidden="true" />
