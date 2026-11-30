@@ -1,0 +1,47 @@
+---
+title: "Why a Linux IIO Sensor Reports 4095 Instead of −1"
+date: "2026-11-29"
+tags: ["Embedded Linux", "Device Drivers", "Sensors", "Python"]
+excerpt: "Decode a signed 12-bit sample stored in a 16-bit word. Four byte pairs separate a sign-extension bug from a byte-order or alignment mistake."
+---
+
+A sensor logger prints 2, 1, 0, 4095, 4094 as a signal slowly crosses zero. The jump is suspiciously close to a power of two. Before adjusting the calibration, I would save the original bytes and the channel's scan type. Those two pieces of evidence let you test the decoder with the sensor unplugged.
+
+## Read one word from the capture
+
+Suppose the Linux Industrial I/O (IIO) driver advertises `le:s12/16>>4` for this channel. Each value occupies 16 bits in little-endian byte order. Shift the word right by four to extract the 12 meaningful bits, then interpret the result as signed. The kernel documents this layout in its scan element interface. [Linux IIO buffer documentation](https://docs.kernel.org/iio/iio_devbuf.html)
+
+Take the bytes `f0 ff` in capture order. The word is `0xfff0`. After shifting, the 12-bit field is `0xfff`, or 4095 if treated as unsigned. Its sign bit is set. Subtracting 4096 gives the expected raw count of −1.
+
+| Bytes in capture order | Extracted field | Expected raw count |
+| --- | --- | --- |
+| 10 00 | 0x001 | 1 |
+| f0 7f | 0x7ff | 2047 |
+| 00 80 | 0x800 | −2048 |
+| f0 ff | 0xfff | −1 |
+
+## Make the boundary cases executable
+
+```python
+def decode_s12_le_shift4(sample):
+    if len(sample) != 2:
+        raise ValueError("expected one two-byte channel sample")
+    word = int.from_bytes(sample, byteorder="little", signed=False)
+    field = (word >> 4) & 0xFFF
+    return field - 0x1000 if field & 0x800 else field
+
+
+for capture, expected in [
+    ("10 00", 1), ("f0 7f", 2047),
+    ("00 80", -2048), ("f0 ff", -1), ("1b 00", 1)
+]:
+    assert decode_s12_le_shift4(bytes.fromhex(capture)) == expected
+```
+
+The last case changes the unused low nibble. Both `10 00` and `1b 00` should decode to 1. Testing only zeros would let a byte-swapped decoder pass. Testing only positive counts would let a decoder with no sign handling pass.
+
+## Carry the result into a real scan
+
+This function expects two bytes already isolated from one channel. An enabled second channel or timestamp changes the layout of a complete scan. Record the enabled channels, their scan indexes and types, and determine the aligned offsets and total scan size before slicing the buffer. Walking the entire capture in two-byte steps can turn pieces of a timestamp into plausible readings.
+
+The output here is a raw count. Apply the channel's documented offset and scale separately when converting to physical units. If positive and negative raw counts are both correct but the reported units are still off by a constant factor, the conversion is the next place to look. If the readings belong to the wrong sensor entirely, trace [which I²C mux channel owns the device](/blog/tracing-an-i2c-sensor-through-a-linux-mux).

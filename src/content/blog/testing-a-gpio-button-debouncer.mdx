@@ -1,0 +1,71 @@
+---
+title: "One Button Press, Three Edges: Testing a GPIO Debouncer in C++"
+date: "2026-11-29"
+tags: ["Firmware Validation", "C++", "Embedded Systems", "Testing"]
+excerpt: "Replay a bouncing button press and release against a small C++ filter. The timestamps show exactly when firmware should emit each event."
+---
+
+Imagine a diagnostics button that advances a display by one page. On the bench, a single press sometimes skips a page. A trace shows the input rising at 2 ms, falling at 4 ms and rising again at 7 ms. An edge counter sees two presses. The person holding the button remembers one.
+
+## Write down what counts as a press
+
+For this example, the input starts released. A new level must persist across observations spanning at least 10 ms before the filter accepts it. Both press and release follow that rule. Repeated samples at the accepted level produce no further event. The input to the filter is a logical `pressed` value, so an active-low switch gets inverted at the GPIO boundary. WPILib also distinguishes between filtering rising edges, falling edges and both edges. [WPILib debouncer documentation](https://docs.wpilib.org/en/stable/docs/software/advanced-controls/filters/debouncer.html)
+
+| Sample time | Observed input | Expected event |
+| --- | --- | --- |
+| 2, 4, 7 ms | Pressed, released, pressed | None. The last transition restarts the window. |
+| 16, 17, 18 ms | Pressed at each sample | One press at 17 ms |
+| 30, 32, 35 ms | Released, pressed, released | None |
+| 44, 45 ms | Released at each sample | One release at 45 ms |
+
+## Replay the trace without a board
+
+The filter tracks two values: the last accepted level and the latest candidate level. The timestamp changes only when the candidate changes. Updating it on every poll would keep postponing the event for as long as the button was held.
+
+```cpp
+#include <cassert>
+#include <cstdint>
+
+enum class Event { none, press, release };
+
+struct Button {
+    bool accepted = false;
+    bool candidate = false;
+    std::uint32_t since_ms = 0;
+
+    Event sample(std::uint32_t now_ms, bool pressed) {
+        if (pressed != candidate) {
+            candidate = pressed;
+            since_ms = now_ms;
+        }
+        const auto age = static_cast<std::uint32_t>(now_ms - since_ms);
+        if (candidate == accepted || age < 10) {
+            return Event::none;
+        }
+        accepted = candidate;
+        return accepted ? Event::press : Event::release;
+    }
+};
+
+int main() {
+    struct Sample { std::uint32_t ms; bool pressed; Event expected; };
+    const Sample trace[] = {
+        {0, false, Event::none}, {2, true, Event::none},
+        {4, false, Event::none}, {7, true, Event::none},
+        {16, true, Event::none}, {17, true, Event::press},
+        {18, true, Event::none}, {30, false, Event::none},
+        {32, true, Event::none}, {35, false, Event::none},
+        {44, false, Event::none}, {45, false, Event::release}
+    };
+    Button button;
+    for (const auto& s : trace) {
+        assert(button.sample(s.ms, s.pressed) == s.expected);
+    }
+}
+```
+
+Save the example as `button.cpp` and run `c++ -std=c++17 button.cpp -o button && ./button`. Change the threshold comparison from `age < 10` to `age <= 10` and the 17 ms assertion should fail. That single character changes what the user experiences at the boundary.
+
+## Compare the test with the polling loop
+
+A gap between samples can hide a complete press and release. On a real board, I would capture the GPIO waveform alongside the timestamps at which firmware actually sampled it, then replay those samples through the same function. The 10 ms threshold here is a fixture value. Choosing one for a product takes measurements of switch bounce, the shortest press the product should recognize and the longest polling gap under load. A separate boundary worth testing is [millisecond counter rollover](/blog/testing-firmware-timeouts-at-counter-rollover).

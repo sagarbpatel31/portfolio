@@ -1,0 +1,56 @@
+---
+title: "Three Encoder Traces to Check Differential-Drive Odometry"
+date: "2026-11-29"
+tags: ["ROS2", "Robotics", "Odometry", "Python", "Testing"]
+excerpt: "A straight roll, an in-place turn, and a one-wheel arc expose different odometry errors. Work out the expected distances and headings before replaying a bag."
+---
+
+A rover drives straight in the hallway, yet its map shows a curve. Before tuning localization, I would check the simplest quantity that could be wrong: how far the wheel encoders say each side traveled over the same interval. Three small synthetic traces give the calculation known answers.
+
+## Define the signs before doing the math
+
+Use signed wheel travel in metres. Forward travel is positive on both sides. Positive yaw means a left turn around the upward Z axis. For a differential drive rolling without slip, the axle midpoint travels half the sum of the two wheel distances along its path. The heading change in radians is the right distance minus the left distance, divided by the wheel separation. [ros2_control wheeled robot kinematics](https://control.ros.org/jazzy/doc/ros2_controllers/doc/mobile_robot_kinematics.html) and [ROS coordinate conventions](https://github.com/ros-infrastructure/rep/blob/master/rep-0103.rst)
+
+Choose a wheel separation of 0.40 m. Each row below starts a fresh test.
+
+| Motion | Left travel | Right travel | Midpoint path length | Heading change |
+| --- | --- | --- | --- | --- |
+| Straight roll | 0.10 m | 0.10 m | 0.10 m | 0 rad |
+| Turn in place | −0.10 m | 0.10 m | 0 m | +0.50 rad |
+| Pivot around the left wheel | 0 m | 0.20 m | 0.10 m | +0.50 rad |
+
+The last two traces produce the same heading change. A regression test that checks only yaw will accept an odometry estimate that incorrectly keeps the robot's centre fixed during the pivot.
+
+## Check the endpoint of the arc
+
+During the pivot the centre follows a circle of radius 0.20 m, half the wheel separation. Starting at the origin facing along positive X, it should finish about 9.59 cm forward and 2.45 cm to the left. The following Python fixture assumes each trace follows a constant-curvature segment.
+
+```python
+from math import cos, isclose, sin
+
+def segment(left_m, right_m, separation_m):
+    if separation_m <= 0:
+        raise ValueError("wheel separation must be positive")
+    travel = (left_m + right_m) / 2
+    yaw = (right_m - left_m) / separation_m
+    half = yaw / 2
+    chord = travel if half == 0 else travel * sin(half) / half
+    return chord * cos(half), chord * sin(half), yaw
+
+
+for left, right, expected in [
+    (0.1, 0.1, (0.1, 0.0, 0.0)),
+    (-0.1, 0.1, (0.0, 0.0, 0.5)),
+    (0.0, 0.2, (0.0958851, 0.0244835, 0.5)),
+]:
+    actual = segment(left, right, 0.4)
+    assert all(isclose(a, e, abs_tol=1e-6) for a, e in zip(actual, expected))
+```
+
+The returned translation is relative to the robot's heading at the start of that segment. To accumulate a trajectory, rotate each translation by the previous world heading before adding it to the world position.
+
+## Compare encoder feedback with the published pose
+
+For a ROS 2 bag review, first check the controller's `open_loop` setting. In open-loop mode, the differential-drive controller computes odometry from commanded velocities. A good match there tells you little about encoder wiring. In feedback mode, check whether the controller consumes wheel positions or velocities. Convert joint angle differences to linear distances using wheel radii, or integrate velocity feedback over the observation interval. [ROS 2 Jazzy differential-drive controller](https://control.ros.org/jazzy/doc/ros2_controllers/diff_drive_controller/doc/userdoc.html)
+
+If a straight roll looks like a spin, check encoder polarity. If a left turn looks like a right turn, check side assignment and yaw convention. If signs are right but every turn is too large, check the configured wheel separation and compare against a measured turn. Keeping the encoder deltas beside an independent pose measurement helps distinguish a parameter error from wheel slip.

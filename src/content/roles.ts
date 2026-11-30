@@ -82,8 +82,8 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["offline-ota", "signalforge", "watchpoint"],
     postSlugs: [
+      "testing-a-gpio-button-debouncer",
       "testing-firmware-timeouts-at-counter-rollover",
-      "systemd-readiness-for-edge-services",
       "secure-boot-validation-needs-negative-test-chains",
       "firmware-regressions-need-paired-baselines",
     ],
@@ -149,8 +149,8 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["offline-ota", "signalforge", "watchpoint"],
     postSlugs: [
+      "decoding-signed-linux-iio-samples",
       "tracing-an-i2c-sensor-through-a-linux-mux",
-      "systemd-readiness-for-edge-services",
       "embedded-linux-bsp",
       "dma-buffers-need-explicit-cache-coherency-contracts",
     ],
@@ -216,9 +216,9 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["watchpoint", "xg1", "stepahead"],
     postSlugs: [
+      "checking-differential-drive-odometry",
       "mapping-detection-boxes-back-to-camera-pixels",
       "debugging-ros2-qos-compatibility",
-      "idempotent-telemetry-ingestion",
       "robotics-telemetry-should-preserve-causality-across-clock-domains",
     ],
   },
