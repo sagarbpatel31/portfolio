@@ -1,0 +1,58 @@
+---
+title: "Which INT8 Score Clears a 70% Confidence Threshold?"
+date: "2026-12-15"
+tags: ["Edge AI", "Quantization", "Python", "Testing"]
+excerpt: "A score displayed as 70% can still fall below the cutoff. Derive the integer comparison for a quantized model and test it against all 256 output codes."
+---
+
+Two frames appear in a review tool with the same confidence label, 70%. One triggers a detection and the other disappears. It is tempting to start tuning the model. First I would print the raw output byte and the score before the UI rounds it. In this example, the two frames are exactly one quantization step apart.
+
+## Start with the exported output tensor
+
+Consider a signed INT8 probability output with a scale of `1/256` and a zero point of `-128`. LiteRT specifies this combination for its quantized LOGISTIC and SOFTMAX outputs. The example assumes the application receives that raw probability tensor. Check the actual model metadata and whether your runtime already converts the result to floating point. [LiteRT 8-bit quantization specification](https://developers.google.com/edge/litert/conversion/tensorflow/quantization/quantization_spec)
+
+For a raw code `q`, the decoded score is `(q + 128) / 256`. The product rule accepts scores greater than or equal to 0.70.
+
+| Raw signed code | Decoded score | Rounded display | Decision |
+| --- | --- | --- | --- |
+| 50 | 0.6953125 | 70% | Reject |
+| 51 | 0.69921875 | 70% | Reject |
+| 52 | 0.703125 | 70% | Accept |
+
+To reach 70%, the numerator must be at least 179.2. It can only be an integer, so the first acceptable numerator is 180. Subtract 128 and the cutoff is **52**. Rounding the raw threshold of 51.2 to the nearest integer instead would admit code 51.
+
+## Compare every code with an independent reference
+
+With only 256 possible outputs, checking the complete range is inexpensive. This Python example uses fractions to express the product rule exactly. The reference comparison decodes each score, while the proposed fast path compares integers.
+
+```python
+from fractions import Fraction
+from math import ceil
+
+scale = Fraction(1, 256)
+zero_point = -128
+threshold = Fraction(70, 100)
+cutoff = zero_point + ceil(threshold / scale)
+assert cutoff == 52
+
+nearest = zero_point + round(threshold / scale)
+disagreements = []
+for q in range(-128, 128):
+    score = (q - zero_point) * scale
+    expected = score >= threshold
+    assert (q >= cutoff) == expected
+    if (q >= nearest) != expected:
+        disagreements.append(q)
+
+assert disagreements == [51]
+```
+
+The last assertion identifies the one code that distinguishes the two implementations. That makes code 51 a good regression fixture. A suite consisting entirely of clear positives and clear negatives could pass with either implementation.
+
+## Check the edges before shipping
+
+At a threshold of 1.0 the computed cutoff is 128. That lies outside signed INT8. The largest decoded score is 255/256, so no code should pass. Keep the cutoff in a wider integer type. Clamping it to 127 would silently let the largest code through.
+
+There is another boundary worth writing into the test plan. At 75%, code 64 decodes to exactly 0.75. An inclusive comparison accepts it and a strict comparison rejects it. A test at 70% alone cannot distinguish those two product rules because 0.70 has no exact representation on this grid.
+
+For a camera pipeline, I would keep one fixture for the decision and a second for the overlay. Once the right detections survive the cutoff, a [known rectangle can check their position in the original image](/blog/mapping-detection-boxes-back-to-camera-pixels).

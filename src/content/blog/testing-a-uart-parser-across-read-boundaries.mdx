@@ -1,0 +1,88 @@
+---
+title: "Can Your UART Parser Handle Every Possible Read Boundary?"
+date: "2026-12-15"
+tags: ["Firmware Validation", "C++", "UART", "Embedded Systems", "Testing"]
+excerpt: "An eight-byte serial capture can arrive in 128 different ways. Replay every split in C++ and check that an oversized line cannot turn into a valid reply."
+---
+
+A board prints `T=21`, a newline, `OK`, and another newline. A bench script reads eight bytes and sees two complete replies. On the next run its first read ends just after the equals sign. If the script calls its temperature parser immediately, it reports a bad sensor reading.
+
+I would save the eight bytes before changing the baud rate or the sensor code. A serial read can return fewer bytes than requested. The first thing I want to know is whether the decoder gives the same answer for every way those bytes could arrive. [Linux read manual](https://man7.org/linux/man-pages/man2/read.2.html)
+
+## Specify the boundary in bytes
+
+In this example, a line feed ends a record. The payload can contain up to four bytes. Empty lines are ignored. If a fifth byte arrives, the entire record is discarded through the next line feed. These are choices for a tiny example protocol. A device that sends carriage return plus line feed needs an explicit rule for the extra byte.
+
+| Bytes in this read | New records emitted | State carried forward |
+| --- | --- | --- |
+| `T=` | None | Two pending bytes |
+| `21\nO` | `T=21` | One pending byte |
+| `K\n` | `OK` | Empty |
+
+The four-byte limit gives us a second test. If a receiver simply clears a full buffer when it sees byte five, the remaining bytes of `12345OK\n` can become a convincing acknowledgement. I want the receiver to remember that it is discarding a line until it sees the delimiter.
+
+## Try all 128 ways to deliver the same capture
+
+Eight bytes have seven gaps. Each gap can be a read boundary or stay inside the current read. Seven independent choices give 128 partitions. A bit mask lets a small host test visit every one of them.
+
+```cpp
+#include <cassert>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Receiver {
+    std::string pending;
+    bool discarding = false;
+    std::vector<std::string> records;  // Test capture
+
+    void feed(std::string_view chunk) {
+        for (char byte : chunk) {
+            if (byte == '\n') {
+                if (!discarding && !pending.empty()) {
+                    records.push_back(pending);
+                }
+                pending.clear();
+                discarding = false;
+            } else if (pending.size() == 4) {
+                discarding = true;
+            } else {
+                pending.push_back(byte);
+            }
+        }
+    }
+};
+
+int main() {
+    constexpr std::string_view trace = "T=21\nOK\n";
+    const std::vector<std::string> expected{"T=21", "OK"};
+    for (unsigned cuts = 0; cuts < 128; ++cuts) {
+        Receiver rx;
+        std::size_t start = 0;
+        for (std::size_t gap = 0; gap + 1 < trace.size(); ++gap) {
+            if (cuts & (1u << gap)) {
+                rx.feed(trace.substr(start, gap + 1 - start));
+                start = gap + 1;
+            }
+        }
+        rx.feed(trace.substr(start));
+        assert(rx.records == expected);
+        assert(rx.pending.empty() && !rx.discarding);
+    }
+
+    Receiver rx;
+    rx.feed("12345");
+    rx.feed("OK\nGO");
+    assert(rx.records.empty());
+    rx.feed("\n");
+    assert(rx.records == std::vector<std::string>{"GO"});
+}
+```
+
+Save this as `uart.cpp` and run `c++ -std=c++17 uart.cpp -o uart && ./uart`. The test finishes silently on success. As a quick check, try clearing `pending` at the start of each call to `feed`. The single-read case still passes. The very next partition splits off the first byte and exposes the lost state.
+
+## Keep the parser test separate from timing
+
+The vector collects results for the test. On a device I would hand complete records to a bounded queue and count overflow separately from malformed input. The partition test assumes every byte arrives in order. It tells us nothing about a dropped byte or how long a partial line should survive a disconnected cable.
+
+If the protocol has an inter-byte timeout, replay the same split twice with a simulated clock. Put the second chunk just inside the timeout on one run and just outside it on the other. That exercise pairs well with [testing a firmware timeout across counter rollover](/blog/testing-firmware-timeouts-at-counter-rollover).

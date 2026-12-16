@@ -1,0 +1,56 @@
+---
+title: "Why a SocketCAN Filter for 0x321 Also Matches 0x12321"
+date: "2026-12-15"
+tags: ["Embedded Linux", "SocketCAN", "CAN", "Python", "Debugging"]
+excerpt: "An 11-bit mask can admit an extended frame and a remote request. Check four synthetic frames against the Linux filter rule before opening a CAN socket."
+---
+
+Suppose a Linux logger subscribes to a temperature sensor on standard CAN identifier `0x321`. Most records look fine. Occasionally the logger hands a completely different payload to the temperature decoder. Looking at the full capture, you find an extended identifier, `0x12321`, among the accepted frames.
+
+I would check the filter before touching the payload decoder. Both identifiers have exactly the same low eleven bits. A filter that compares only those bits has done exactly what it was asked to do.
+
+## Read the mask as a list of questions
+
+For a normal, non-inverted SocketCAN raw filter, Linux compares the masked received identifier with the masked requested identifier. In the Linux `can_id` field, flags also encode whether a frame uses an extended identifier and whether it is a remote transmission request. The mask decides which of those questions matter. [Linux SocketCAN filter documentation](https://docs.kernel.org/networking/can.html#raw-socket-option-can-raw-filter) · [Linux CAN identifier definitions](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/can.h#L55-L73)
+
+For this example the rule is precise. Accept a standard data frame with identifier `0x321`. The requested identifier has the extended and remote-request flags clear. Including those flag positions in the mask tells Linux to compare them with those zeroes.
+
+| Incoming frame | Eleven identifier bits only | Include format and request flags |
+| --- | --- | --- |
+| Standard data, 0x321 | Accept | Accept |
+| Standard data, 0x320 | Reject | Reject |
+| Extended data, 0x12321 | Accept | Reject |
+| Standard remote request, 0x321 | Accept | Reject |
+
+## Reproduce the match without a CAN adapter
+
+This Python example models the comparison using synthetic Linux identifier fields. It needs only the standard Python interpreter.
+
+```python
+CAN_SFF_MASK = 0x7FF
+CAN_EFF_FLAG = 1 << 31
+CAN_RTR_FLAG = 1 << 30
+target = 0x321
+exact = CAN_SFF_MASK | CAN_EFF_FLAG | CAN_RTR_FLAG
+
+def matches(received, mask):
+    return (received & mask) == (target & mask)
+
+cases = [
+    (0x321, True, True),
+    (0x320, False, False),
+    (CAN_EFF_FLAG | 0x12321, True, False),
+    (CAN_RTR_FLAG | 0x321, True, False),
+]
+for received, loose_result, exact_result in cases:
+    assert matches(received, CAN_SFF_MASK) == loose_result
+    assert matches(received, exact) == exact_result
+```
+
+The most revealing test is the third row. Strip the high bits from `0x12321` with `0x7ff` and the result is `0x321`. Adding the extended flag to the mask makes the different frame format visible to the comparison. A test that tries only adjacent standard IDs would miss that difference.
+
+## What I would keep in the log
+
+At the socket boundary, keep the full identifier field, the frame format, the remote-request flag and the received payload length. If the logger immediately stores only the low eleven bits, both data frames in the example acquire the same label. A later replay cannot recover the lost distinction from that label.
+
+The example covers ordinary Classical CAN data and remote frames. Linux has a separate option for subscribing to CAN error messages. A matching ID also says nothing about whether a frame has enough bytes for the temperature field. I would test that length check independently, then move on to [decoding signed sensor values](/blog/decoding-signed-linux-iio-samples).
