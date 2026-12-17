@@ -1,0 +1,87 @@
+---
+title: "Why the First Row of a V4L2 Camera Frame Looks Right"
+date: "2026-12-17"
+tags: ["Embedded Linux", "V4L2", "C++", "Computer Vision", "Edge AI"]
+excerpt: "A grayscale image starts clean and drifts sideways one row at a time. Use a twelve-pixel frame and a C++ test to catch a stride bug before the pixels reach inference."
+---
+
+A camera preview has a perfect first row. In the next row, two bright pixels appear on the left. By the third row, the image has shifted again. If I see that pattern in the input to a vision model, I want to know how the preprocessing code finds the start of a row.
+
+A test image with a different number on every pixel makes this much easier to see than a live camera feed.
+
+## Read the frame as bytes
+
+Take a four-pixel-wide, three-row image in [V4L2 GREY format](https://docs.kernel.org/userspace-api/media/v4l/pixfmt-yuv-luma.html). Each pixel occupies one byte. In this synthetic capture, the driver reports `bytesperline = 6`. The distance from one row start to the next is called the **stride**.
+
+| Row | Start offset | Visible pixels | Padding bytes |
+| --- | --- | --- | --- |
+| 0 | 0 | 10 11 12 13 | 250 251 |
+| 1 | 6 | 20 21 22 23 | 252 253 |
+| 2 | 12 | 30 31 32 33 | 254 255 |
+
+Imagine copying the first twelve bytes into a tightly packed image. The first row survives. The second becomes `250 251 20 21`. The third becomes `22 23 252 253`. Every pixel in the last camera row is missing, even though the copy produced exactly twelve bytes.
+
+I chose bright padding values to make the failure obvious. A real capture can contain arbitrary values there. A test using only zero-filled frames can hide the bug completely.
+
+## Give the copy a test it can fail
+
+This C++17 example packs the visible pixels into a new vector. The source vector represents the bytes available to the reader. I use the simple copy as a reference when testing a faster preprocessing path.
+
+```cpp
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+using Bytes = std::vector<std::uint8_t>;
+
+Bytes pack_grey(const Bytes& src, std::size_t width,
+                std::size_t height, std::size_t stride) {
+    if (!width || !height || stride < width || src.size() < width)
+        throw std::invalid_argument("invalid frame geometry");
+    if (height - 1 > (src.size() - width) / stride)
+        throw std::invalid_argument("short final row");
+
+    Bytes out;
+    out.reserve(width * height);
+    for (std::size_t y = 0; y < height; ++y) {
+        auto row = src.begin() + y * stride;
+        out.insert(out.end(), row, row + width);
+    }
+    return out;
+}
+
+int main() {
+    Bytes frame{10,11,12,13,250,251,
+                20,21,22,23,252,253,
+                30,31,32,33,254,255};
+    const Bytes expected{10,11,12,13,20,21,22,23,30,31,32,33};
+    assert(pack_grey(frame, 4, 3, 6) == expected);
+    assert(pack_grey(expected, 4, 3, 4) == expected);
+
+    for (auto offset : {4, 5, 10, 11, 16, 17})
+        frame[offset] = 0;
+    assert(pack_grey(frame, 4, 3, 6) == expected);
+
+    frame.resize(15);
+    try {
+        pack_grey(frame, 4, 3, 6);
+    } catch (const std::invalid_argument&) {
+        return 0;
+    }
+    return 1;
+}
+```
+
+Save it as `stride.cpp` and run `c++ -std=c++17 stride.cpp -o stride && ./stride`. The program exits silently with status zero on success. Change `y * stride` to `y * width` and the first assertion fails.
+
+The last visible pixel is at offset 15, so the reader needs at least 16 accessible bytes. The second guard checks that the last row starts at or before `src.size() - width`. Dividing first avoids multiplying an unchecked row count by a potentially large stride.
+
+## Take the test back to the camera
+
+I would record the format, width, height and `bytesperline` returned by the driver after negotiation. The [V4L2 single-planar format documentation](https://docs.kernel.org/userspace-api/media/v4l/pixfmt-v4l2.html) also describes `sizeimage`. Keep the full capture buffer the driver requires, including space for padding after the final row. The 16-byte calculation only describes what this reader touches.
+
+The copy assumes one byte per pixel and one plane. Packed color, multi-plane and compressed formats need their own layout rules. For a GREY pipeline, a useful next test is to feed both versions of the padding through the actual model preprocessor and compare its input tensors. They should match exactly.
+
+If the pixels look correct until the camera reuses the buffer, I would switch to checking [who owns each buffer while inference runs](/blog/zero-copy-pipelines-need-explicit-buffer-ownership).

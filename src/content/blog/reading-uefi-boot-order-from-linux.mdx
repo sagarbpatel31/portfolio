@@ -1,0 +1,75 @@
+---
+title: "Why Did Boot0007 Appear in My UEFI Boot Order?"
+date: "2026-12-17"
+tags: ["Firmware Validation", "UEFI", "BIOS", "Embedded Linux", "Python"]
+excerpt: "A ten-byte Linux capture seems to list five boot options. Decode the three real entries, then use BootNext and BootCurrent to check what happened across a reboot."
+---
+
+Imagine reviewing a firmware regression report that says a BIOS update put `Boot0007` and `Boot0000` ahead of the lab's usual boot target. A screenshot from before the update shows three entries. The new report lists five. Here is the entire file the reporting script read from Linux.
+
+`07 00 00 00 02 00 0A 00 01 00`
+
+The first thing I would ask for is the source of those bytes. If the script read a `BootOrder` file from `/sys/firmware/efi/efivars`, the first two entries in that report came from the file header.
+
+## Find the first real entry
+
+[Linux efivarfs](https://docs.kernel.org/filesystems/efivarfs.html) places four bytes of variable attributes before the data. The [UEFI boot manager specification](https://uefi.org/specs/UEFI/2.10/03_Boot_Manager.html) defines the data in `BootOrder` as an ordered array of 16-bit option numbers. This example uses a little-endian x86 system.
+
+| Byte offsets | Bytes | Meaning |
+| --- | --- | --- |
+| 0–3 | `07 00 00 00` | Variable attributes, value 7 |
+| 4–5 | `02 00` | First choice, `Boot0002` |
+| 6–7 | `0A 00` | Second choice, `Boot000A` |
+| 8–9 | `01 00` | Third choice, `Boot0001` |
+
+A parser that starts at offset zero produces five plausible option numbers. Checking that every number fits in 16 bits will happily pass. The giveaway is the offset where each number came from.
+
+## Reproduce the report with a saved capture
+
+This Python 3 example works entirely in memory. It accepts a complete efivarfs file for one of three variables. The lab expects at least one option in its baseline order and exactly one number for each of the other two variables.
+
+```python
+from struct import iter_unpack
+
+def decode(name, raw):
+    if name not in {"BootOrder", "BootNext", "BootCurrent"}:
+        raise ValueError("unsupported variable")
+    payload = raw[4:]
+    if not payload or len(payload) % 2:
+        raise ValueError("missing or truncated option number")
+    if name != "BootOrder" and len(payload) != 2:
+        raise ValueError("expected a single option")
+    return [f"Boot{n:04X}" for (n,) in iter_unpack("<H", payload)]
+
+order = bytes.fromhex("07 00 00 00 02 00 0A 00 01 00")
+once = bytes.fromhex("07 00 00 00 0A 00")
+current = bytes.fromhex("06 00 00 00 0A 00")
+
+assert decode("BootOrder", order) == ["Boot0002", "Boot000A", "Boot0001"]
+assert decode("BootNext", once) == decode("BootCurrent", current) == ["Boot000A"]
+
+for name, raw in [("BootOrder", order[:-1]), ("BootNext", order)]:
+    try:
+        decode(name, raw)
+    except ValueError:
+        continue
+    raise AssertionError("invalid capture accepted")
+
+print(" -> ".join(decode("BootOrder", order)))
+```
+
+The script prints `Boot0002 -> Boot000A -> Boot0001`. If your input already contains just the UEFI variable data, applying this same four-byte skip would throw away two real entries. I label saved files with the capture method so that distinction survives a handoff.
+
+## What would prove a one-time boot worked?
+
+Suppose the lab wants to start a diagnostic image once, then return to the usual OS. I would keep three snapshots from the same machine.
+
+| When | Expected evidence |
+| --- | --- |
+| Before reset | `BootNext` points to `Boot000A`. Save the full `BootOrder` and the target's device path. |
+| During the diagnostic boot | `BootCurrent` is `Boot000A`. The diagnostic image emits a marker with the test run ID. |
+| After the following normal reset | `BootCurrent` is `Boot0002`, assuming the first entry remains bootable. The saved order still matches. |
+
+The most interesting failure is a missing `BootNext` with no diagnostic marker. UEFI removes the one-time request before handing control to the selected option. Its disappearance alone cannot tell you whether the diagnostic image ever ran. I would keep that run open and inspect the boot log.
+
+This is the distinction I use when designing [BIOS tests across state transitions](/blog/bios-validation-needs-state-transition-coverage). A request, a firmware selection and a running image each leave different evidence.

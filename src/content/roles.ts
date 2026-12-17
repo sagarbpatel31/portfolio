@@ -82,10 +82,10 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["offline-ota", "signalforge", "watchpoint"],
     postSlugs: [
+      "reading-uefi-boot-order-from-linux",
       "testing-a-uart-parser-across-read-boundaries",
       "testing-a-gpio-button-debouncer",
       "testing-firmware-timeouts-at-counter-rollover",
-      "secure-boot-validation-needs-negative-test-chains",
     ],
   },
   {
@@ -149,10 +149,10 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["offline-ota", "signalforge", "watchpoint"],
     postSlugs: [
+      "v4l2-camera-row-stride",
       "socketcan-filter-standard-and-extended-ids",
       "decoding-signed-linux-iio-samples",
       "tracing-an-i2c-sensor-through-a-linux-mux",
-      "embedded-linux-bsp",
     ],
   },
   {
@@ -216,10 +216,10 @@ export const roleProfiles: RoleProfile[] = [
     ],
     projectSlugs: ["watchpoint", "xg1", "stepahead"],
     postSlugs: [
+      "ros2-mujoco-quaternion-order",
       "checking-int8-confidence-thresholds",
       "checking-differential-drive-odometry",
       "mapping-detection-boxes-back-to-camera-pixels",
-      "debugging-ros2-qos-compatibility",
     ],
   },
 ];

@@ -1,0 +1,98 @@
+---
+title: "Why a ROS 2 Pose Can Turn a Robot Backward in MuJoCo"
+date: "2026-12-17"
+tags: ["Robotics", "ROS 2", "MuJoCo", "Python", "Simulation"]
+excerpt: "Passing a ROS 2 identity quaternion straight into MuJoCo can turn a robot 180 degrees. Rotate two basis vectors to catch the mistake before replaying a demonstration."
+---
+
+A robot starts a replay standing perfectly upright. The base is in the expected position. The orientation quaternion has unit length. Then the robot takes its first step away from the table.
+
+Here is a way to reproduce that symptom with four numbers and no simulator. Start with the identity orientation in a ROS 2 message. Copy its components in message order into a MuJoCo quaternion. Draw an arrow pointing up and everything looks fine. Draw a second arrow pointing forward and it points backward.
+
+## Which component is the scalar?
+
+The [ROS 2 Quaternion message](https://github.com/ros2/common_interfaces/blob/jazzy/geometry_msgs/msg/Quaternion.msg) lists `x, y, z, w`. The [MuJoCo frame orientation documentation](https://mujoco.readthedocs.io/en/stable/modeling.html#frame-orientations) puts the scalar `w` first. Assume both sides use the same right-handed axes and describe the orientation of the body in the world. In this example the robot's forward axis is +X and up is +Z.
+
+| Interpretation | Components | Forward in world | Up in world |
+| --- | --- | --- | --- |
+| ROS 2 identity, `xyzw` | `0 0 0 1` | +X | +Z |
+| Same numbers read as `wxyz` | `0 0 0 1` | −X | +Z |
+| Reordered for MuJoCo, `wxyz` | `1 0 0 0` | +X | +Z |
+
+The middle row describes a half-turn around Z. That leaves Z unchanged. Normalizing the four numbers also leaves them unchanged because a permutation preserves their length.
+
+## Test the direction a point moves
+
+I use a second pose with a positive 90-degree yaw. A point one meter in front of the robot should move from +X to +Y when the robot turns in place at the origin. An adapter that accidentally applies the inverse rotation would send the point toward −Y.
+
+This Python 3 test uses only the standard library. The `rotate` function expands the rotation matrix for a unit quaternion in scalar-first order. The expected directions are written out by hand.
+
+```python
+from math import isclose, sqrt
+
+def to_mujoco(ros_xyzw):
+    x, y, z, w = ros_xyzw
+    return w, x, y, z
+
+def rotate(q, vector):
+    w, x, y, z = q
+    if not isclose(sum(v*v for v in q), 1.0, abs_tol=1e-6):
+        raise ValueError("expected a unit quaternion")
+    a, b, c = vector
+    return (
+        (1-2*(y*y+z*z))*a + 2*(x*y-w*z)*b + 2*(x*z+w*y)*c,
+        2*(x*y+w*z)*a + (1-2*(x*x+z*z))*b + 2*(y*z-w*x)*c,
+        2*(x*z-w*y)*a + 2*(y*z+w*x)*b + (1-2*(x*x+y*y))*c,
+    )
+
+def check(q, vector, expected):
+    result = rotate(q, vector)
+    assert all(isclose(a, b, abs_tol=1e-9)
+               for a, b in zip(result, expected)), result
+
+forward, left, up = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+identity = (0, 0, 0, 1)
+check(identity, up, up)                  # Wrong order still passes
+check(identity, forward, (-1, 0, 0))    # Reproduce the reversal
+check(to_mujoco(identity), forward, forward)
+
+s = sqrt(0.5)
+yaw = to_mujoco((0, 0, s, s))
+for q in (yaw, tuple(-v for v in yaw)):
+    check(q, forward, left)
+    check(q, up, up)
+
+roll = to_mujoco((s, 0, 0, s))
+check(roll, left, up)
+```
+
+The loop checks both `q` and `-q`. They represent the same rotation, so a component-by-component equality test could reject a correct replay. The final roll test exercises a different axis. A bridge that swaps X and Y can pass every yaw-only test above.
+
+## Check the same pose in MuJoCo
+
+With NumPy and MuJoCo installed, append this block to the previous example. It uses [MuJoCo's vector rotation function](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#mju-rotvecquat) directly. No model file or viewer is required.
+
+```python
+import mujoco
+import numpy as np
+
+def simulator_forward(q):
+    result = np.empty(3)
+    mujoco.mju_rotVecQuat(result, np.array(forward, dtype=float),
+                         np.array(q, dtype=float))
+    return result
+
+np.testing.assert_allclose(simulator_forward(identity), [-1, 0, 0])
+np.testing.assert_allclose(simulator_forward(to_mujoco(identity)), forward)
+np.testing.assert_allclose(simulator_forward(yaw), left, atol=1e-9)
+```
+
+The first assertion deliberately feeds the message fields in the wrong order. Keeping that failure case alongside the corrected pose gives me a quick way to reproduce the exact symptom.
+
+## What I would log during replay
+
+On [XG1](/projects/xg1), our team used MuJoCo for teleoperation and policy evaluation. For a new ROS 2 adapter, I would run these synthetic poses before loading a full demonstration. That gives me a small test I can repeat without a headset or a trained policy.
+
+For the first recorded pose I would save the parent and child frame names, timestamp, raw message fields and the two world-space arrows. If the synthetic test passes and the replay still looks wrong, I would check which direction the recorded transform maps and whether the source and model agree on the forward axis. Reordering components alone cannot change a coordinate frame.
+
+For a mobile robot, the next check is [a short odometry replay with known wheel motion](/blog/checking-differential-drive-odometry). That separates a bad initial heading from a turn in the wrong direction.
